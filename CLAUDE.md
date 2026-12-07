@@ -37,7 +37,7 @@ Every market is a PREDICT pm-AMM pool on Solana DEVNET with mock USDC (mUSDC). S
 - Program ID GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y; devnet mUSDC mint 3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ (6 decimals).
 - SDK API reference ships in node_modules/@pm-amm/sdk/llms.txt. Read it before changing lib/pm.cjs.
 - Use CommonJS (.cjs + require); ESM import of the SDK breaks on BN.
-- send.swap takes RAW 6-decimal units; other send.* take human units. Market duration >= 300s; names <= 64 bytes.
+- send.swap takes RAW 6-decimal units; other send.* take human units. Market duration >= 360s (program wants 300s left on landing; SDK sets endTs before sending, so exactly 300 fails); names <= 64 bytes.
 - Only the market creator can resolve, after endTs. So the house wallet (data/admin-wallet.json) creates and resolves all markets.
 - Faucet: 1 claim per wallet per hour; that's why new players get mUSDC from faucet first, house wallet as fallback.
 - Public devnet RPC rate-limits (429); use Helius.

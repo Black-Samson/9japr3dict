@@ -1,4 +1,4 @@
-// Step 2: prove the whole loop on devnet in ~6 minutes:
+// Step 2: prove the whole loop on devnet in ~7 minutes:
 // create market -> fund a player -> buy YES and NO -> market ends -> resolve -> claim.
 const fs = require("fs");
 const path = require("path");
@@ -16,8 +16,8 @@ const show = (label, sig) => console.log(`  ${label}: ${pm.txUrl(sig)}`);
   console.log(`  SOL ${await pm.solBalance(admin.publicKey)} | mUSDC ${await pm.usdcBalance(admin.publicKey)}`);
 
   // 1. Create a 5-minute market
-  console.log("\n[1/6] Creating a 5-minute test market...");
-  const m = await pm.createMarket(admin, { name: "9japr3dict test: SOL above $70 today?", durationSecs: 300, depositUsdc: 50 });
+  console.log("\n[1/6] Creating a 6-minute test market...");
+  const m = await pm.createMarket(admin, { name: "9japr3dict test: SOL above $70 today?", durationSecs: 360, depositUsdc: 50 });
   show("create", m.signature);
   console.log(`  market: ${m.marketPda}`);
   let view = await pm.getMarket(m.marketPda);
