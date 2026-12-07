@@ -8,7 +8,7 @@ const cfg = require("../lib/config.cjs");
   const admin = loadOrCreateAdmin();
   const addr = admin.publicKey.toBase58();
   console.log(`\nHouse wallet: ${addr}`);
-  console.log(`RPC: ${cfg.RPC_URL}\n`);
+  console.log(`RPC: ${cfg.RPC_HOST}\n`);
 
   let sol = await pm.solBalance(admin.publicKey);
   console.log(`SOL balance: ${sol}`);

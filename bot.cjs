@@ -504,7 +504,7 @@ async function main() {
     { command: "results", description: "Settled markets" },
     { command: "help", description: "How it works" },
   ]).catch((e) => console.error("Could not set the command menu (will still run):", e.message));
-  console.log(`9japr3dict running. House wallet ${admin.publicKey.toBase58()} on ${cfg.RPC_URL}`);
+  console.log(`9japr3dict running. House wallet ${admin.publicKey.toBase58()} on ${cfg.RPC_HOST}`);
   if (!cfg.ADMIN_IDS.length) console.log("Tip: send /whoami to the bot, then put your ID in ADMIN_TELEGRAM_IDS in .env");
   bot.start();
 }
