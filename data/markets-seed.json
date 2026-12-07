@@ -1,5 +1,5 @@
 [
-  { "question": "EDIT ME: Super Eagles win their next match?", "hours": 120, "initialPriceBps": 5000 },
-  { "question": "EDIT ME: Naira stronger than N1,500/$ by Friday?", "hours": 96, "initialPriceBps": 5000 },
-  { "question": "Demo: SOL above $70 at 7pm WAT Tuesday?", "hours": 30, "initialPriceBps": 5000 }
+  { "question": "EDIT ME: Super Eagles win their next match?", "closesAt": "2026-12-12T18:00:00+01:00", "initialPriceBps": 5000 },
+  { "question": "EDIT ME: Naira stronger than N1,500/$ by Friday?", "closesAt": "2026-12-11T12:00:00+01:00", "initialPriceBps": 5000 },
+  { "question": "Demo: SOL above $70 at 7pm WAT Tuesday?", "closesAt": "2026-12-08T19:00:00+01:00", "initialPriceBps": 5000 }
 ]
