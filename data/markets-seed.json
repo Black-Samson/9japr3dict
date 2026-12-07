@@ -1,0 +1,5 @@
+[
+  { "question": "EDIT ME: Super Eagles win their next match?", "hours": 120, "initialPriceBps": 5000 },
+  { "question": "EDIT ME: Naira stronger than N1,500/$ by Friday?", "hours": 96, "initialPriceBps": 5000 },
+  { "question": "Demo: SOL above $70 at 7pm WAT Tuesday?", "hours": 30, "initialPriceBps": 5000 }
+]
