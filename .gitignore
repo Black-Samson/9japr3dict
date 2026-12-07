@@ -1,0 +1,5 @@
+node_modules/
+.env
+data/*.json
+!data/markets-seed.json
+*.log

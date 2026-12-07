@@ -1,0 +1,27 @@
+{
+  "name": "9japr3dict",
+  "version": "1.0.0",
+  "description": "9japr3dict — Naija prediction markets in Telegram, on Solana (PREDICT pm-AMM, devnet)",
+  "main": "bot.cjs",
+  "scripts": {
+    "setup": "node scripts/setup-admin.cjs",
+    "test-cycle": "node scripts/test-cycle.cjs",
+    "seed": "node scripts/seed-markets.cjs",
+    "bot": "node bot.cjs",
+    "check": "node scripts/selfcheck.cjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@anchor-lang/core": "^1.2.2",
+    "@pm-amm/sdk": "^0.2.0",
+    "@solana/spl-token": "^0.4.15",
+    "@solana/web3.js": "^1.99.0",
+    "dotenv": "^18.0.10",
+    "grammy": "^1.48.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
