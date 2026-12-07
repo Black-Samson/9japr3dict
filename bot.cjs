@@ -230,9 +230,10 @@ button(/^am:(\d+):(\w+)$/, async (ctx) => {
   });
 });
 
-async function sendWallet(ctx) {
+// Wallet text + claim buttons for whoever pressed the button / sent the command.
+async function walletView(ctx) {
   const u = wallets.getUser(ctx.from.id);
-  if (!u) return ctx.reply("You don't have a wallet yet — send /start to me in a private chat, or tap a bet button.");
+  if (!u) return { text: "You don't have a wallet yet. Send /start to me in a private chat, or tap a bet button.", kb: new InlineKeyboard() };
   const owner = u.keypair.publicKey;
   const [usdc, sol, markets] = await Promise.all([
     pm.usdcBalance(owner), pm.solBalance(owner), pm.listHouseMarkets(admin.publicKey),
@@ -258,10 +259,11 @@ async function sendWallet(ctx) {
       }
       lines.push(`• ${esc(m.name)}\n  YES ${money(p.yes)} · NO ${money(p.no)} shares — ${status}`);
     }
-  } else lines.push("", "No bets yet. Try /markets");
-  await ctx.reply(lines.join("\n"), { parse_mode: "HTML", reply_markup: kb, link_preview_options: { is_disabled: true } });
+  } else lines.push("", "No bets yet. Tap 📊 Markets or send /markets.");
+  return { text: lines.join("\n"), kb };
 }
-bot.command(["me", "wallet", "balance"], (ctx) => sendWallet(ctx));
+bot.command(["me", "wallet", "balance"], async (ctx) => { const v = await walletView(ctx); await show(ctx, v.text, v.kb); });
+button("wl", async (ctx) => { const v = await walletView(ctx); await show(ctx, v.text, menuButton(v.kb)); });
 
 bot.command("results", async (ctx) => show(ctx, await resultsText()));
 
@@ -270,15 +272,23 @@ async function claimMarket(ctx, kp, m) {
   return `🏆 ${nameOf(ctx.from)} claimed winnings on “${esc(m.name)}” — ${link(pm.txUrl(sig), "tx")}`;
 }
 
-bot.command("claim", (ctx) => withLock(ctx, async () => {
+// Claim every win; each claim is announced to the chat as its own message. Returns a short summary.
+async function claimAll(ctx) {
   const u = wallets.getUser(ctx.from.id);
-  if (!u) return ctx.reply("No wallet yet — send /start first.");
+  if (!u) return "No wallet yet. Send /start first.";
   const markets = (await pm.listHouseMarkets(admin.publicKey, { fresh: true })).filter((m) => m.resolved);
   const pos = await pm.positions(u.keypair.publicKey, markets);
   const wins = pos.filter((p) => (p.market.winningSide === 1 ? p.yes : p.no) > 0);
-  if (!wins.length) return ctx.reply("Nothing to claim right now.");
+  if (!wins.length) return "Nothing to claim right now.";
   for (const p of wins) await ctx.reply(await claimMarket(ctx, u.keypair, p.market), { parse_mode: "HTML", link_preview_options: { is_disabled: true } });
-}));
+  return `🏆 Claimed ${wins.length} win${wins.length > 1 ? "s" : ""}. Balance: ${money(await pm.usdcBalance(u.keypair.publicKey))} mUSDC`;
+}
+
+bot.command("claim", (ctx) => withLock(ctx, async () => ctx.reply(await claimAll(ctx))));
+button("cl", async (ctx) => {
+  await ctx.answerCallbackQuery({ text: "Checking for winnings…" });
+  await withLock(ctx, async () => show(ctx, await claimAll(ctx), menuButton()));
+});
 
 // ---------- bet flow (buttons) ----------
 // p:<side>:<pda>  -> choose amount
