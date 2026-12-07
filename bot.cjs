@@ -37,12 +37,22 @@ function cb(...parts) {
 }
 
 // ---------- onboarding ----------
+const PLAY_MONEY_OUT_MSG = "Play money is temporarily out, the faucet refills soon. Your wallet is ready; try /start again later.";
+
 // Creates a custodial devnet wallet for this Telegram user and funds it on first use.
+// Returns the keypair, or null if play money ran out (the user is told, and stays unfunded so a retry works).
 async function ensurePlayer(ctx) {
   const { keypair, record } = wallets.getOrCreateUser(ctx.from.id, ctx.from.first_name || ctx.from.username);
   if (!record.funded) {
     await ctx.reply(`👋 Setting up a wallet for ${nameOf(ctx.from)} (devnet play money)…`, { parse_mode: "HTML" });
-    await pm.fundUser(admin, keypair.publicKey);
+    try {
+      await pm.fundUser(admin, keypair.publicKey);
+    } catch (e) {
+      if (e.code !== "PLAY_MONEY_OUT") throw e;
+      console.warn(`Could not fund ${ctx.from.id}: ${e.message}`);
+      await ctx.reply(PLAY_MONEY_OUT_MSG);
+      return null;
+    }
     wallets.markFunded(ctx.from.id);
   }
   return keypair;
@@ -85,7 +95,7 @@ const ADMIN_HELP = [
 
 bot.command(["start", "help"], async (ctx) => {
   await ctx.reply(HELP + (isAdmin(ctx) ? "\n\n" + ADMIN_HELP : ""), { parse_mode: "HTML", link_preview_options: { is_disabled: true } });
-  if (ctx.chat.type === "private") await withLock(ctx, async () => { await ensurePlayer(ctx); await sendWallet(ctx); });
+  if (ctx.chat.type === "private") await withLock(ctx, async () => { if (await ensurePlayer(ctx)) await sendWallet(ctx); });
 });
 
 bot.command("whoami", (ctx) => ctx.reply(`Your Telegram ID: <code>${ctx.from.id}</code>`, { parse_mode: "HTML" }));
@@ -174,6 +184,7 @@ bot.callbackQuery(/^b:(y|n):(\d+):(\w+)$/, async (ctx) => {
     const m = await pm.getMarket(pda);
     if (!m || !m.open) return ctx.reply("That market is closed.");
     const kp = await ensurePlayer(ctx);
+    if (!kp) return;
     const bal = await pm.usdcBalance(kp.publicKey);
     if (bal < Number(amt)) return ctx.reply(`Not enough mUSDC (you have ${money(bal)}).`);
     const sig = await pm.buy(kp, pda, side, Number(amt));
