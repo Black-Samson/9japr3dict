@@ -25,9 +25,6 @@ function timeLeft(endTs) {
   return d ? `${d}d ${h}h left` : h ? `${h}h ${m}m left` : `${m}m left`;
 }
 
-function marketLine(m, i) {
-  return `<b>${i + 1}. ${esc(m.name)}</b>\n   YES ${pm.pct(m.priceYes)} · NO ${pm.pct(1 - m.priceYes)} · ${timeLeft(m.endTs)}`;
-}
 
 const MAX_CALLBACK = 64;
 function cb(...parts) {
@@ -167,15 +164,70 @@ button("rs", async (ctx) => show(ctx, await resultsText(), menuButton()));
 
 bot.command("whoami", (ctx) => ctx.reply(`Your Telegram ID: <code>${ctx.from.id}</code>`, { parse_mode: "HTML" }));
 
-bot.command("markets", async (ctx) => {
-  const open = (await pm.listHouseMarkets(admin.publicKey)).filter((m) => m.open);
-  if (!open.length) return ctx.reply("No open markets right now. Check back soon!");
-  for (const [i, m] of open.entries()) {
-    const kb = new InlineKeyboard()
-      .text(`✅ YES ${pm.pct(m.priceYes)}`, cb("p", "y", m.pda))
-      .text(`❌ NO ${pm.pct(1 - m.priceYes)}`, cb("p", "n", m.pda));
-    await ctx.reply(marketLine(m, i), { parse_mode: "HTML", reply_markup: kb });
-  }
+// ---------- market cards ----------
+// Side each user picked per market ("y"/"n"), kept until they pick again. Lost on restart, which is fine.
+const picks = new Map();
+const pickKey = (ctx, pda) => `${ctx.from.id}:${pda}`;
+
+function oddsBar(p) {
+  const g = Math.max(0, Math.min(10, Math.round(p * 10)));
+  return "🟩".repeat(g) + "⬜".repeat(10 - g);
+}
+
+// One market per card, with Prev/Next. Find it by pda (after a tap on it) or by position.
+async function showMarketCard(ctx, { idx = 0, pda = null, fresh = false } = {}) {
+  const open = (await pm.listHouseMarkets(admin.publicKey, { fresh })).filter((m) => m.open);
+  if (!open.length) return show(ctx, "No open markets right now. Check back soon!", menuButton());
+  const n = open.length;
+  let i = pda ? open.findIndex((m) => m.pda === pda) : idx;
+  if (i < 0) i = 0;
+  i = ((i % n) + n) % n;
+  const m = open[i];
+  // In a group the card is shared, so a personal pick is shown only as a pop-up, not on the card.
+  const pick = ctx.chat?.type === "private" ? picks.get(pickKey(ctx, m.pda)) : undefined;
+  const text = [
+    `📊 <b>Market ${i + 1} of ${n}</b>`,
+    "",
+    `<b>${esc(m.name)}</b>`,
+    `YES ${pm.pct(m.priceYes)} ${oddsBar(m.priceYes)} NO ${pm.pct(1 - m.priceYes)}`,
+    `⏳ ${timeLeft(m.endTs)}`,
+    "",
+    pick ? `Your pick: <b>${pick === "y" ? "YES" : "NO"}</b>. Now tap an amount.` : "Tap YES or NO, then an amount (mUSDC).",
+  ].join("\n");
+  const kb = new InlineKeyboard()
+    .text(`${pick === "y" ? "👉 " : ""}✅ YES ${pm.pct(m.priceYes)}`, cb("sd", "y", m.pda)).success()
+    .text(`${pick === "n" ? "👉 " : ""}❌ NO ${pm.pct(1 - m.priceYes)}`, cb("sd", "n", m.pda)).danger().row();
+  cfg.BET_SIZES.forEach((a) => kb.text(String(a), cb("am", a, m.pda)));
+  kb.row()
+    .text("◀️ Prev", `mk:${(i - 1 + n) % n}`).primary()
+    .text("🔄 Refresh", `mr:${i}`).primary()
+    .text("Next ▶️", `mk:${(i + 1) % n}`).primary().row();
+  menuButton(kb);
+  return show(ctx, text, kb);
+}
+
+bot.command("markets", (ctx) => showMarketCard(ctx));
+button(/^mk:(\d+)$/, (ctx) => showMarketCard(ctx, { idx: Number(ctx.match[1]) }));
+button(/^mr:(\d+)$/, (ctx) => showMarketCard(ctx, { idx: Number(ctx.match[1]), fresh: true }));
+
+// sd:<y|n>:<pda> -> remember the side
+button(/^sd:(y|n):(\w+)$/, async (ctx) => {
+  const [, s, pda] = ctx.match;
+  picks.set(pickKey(ctx, pda), s);
+  await ctx.answerCallbackQuery({ text: `${s === "y" ? "YES" : "NO"} selected. Now tap an amount.` });
+  if (ctx.chat?.type === "private") await showMarketCard(ctx, { pda });
+});
+
+// am:<amount>:<pda> -> bet on the remembered side, then refresh the card with the new odds
+button(/^am:(\d+):(\w+)$/, async (ctx) => {
+  const [, amt, pda] = ctx.match;
+  const s = picks.get(pickKey(ctx, pda));
+  if (!s) return ctx.answerCallbackQuery({ text: "Pick ✅ YES or ❌ NO first." });
+  const side = s === "y" ? "yes" : "no";
+  await ctx.answerCallbackQuery({ text: `Placing ${amt} mUSDC on ${side.toUpperCase()}…` });
+  await withLock(ctx, async () => {
+    if (await placeBet(ctx, pda, side, Number(amt))) await showMarketCard(ctx, { pda, fresh: true });
+  });
 });
 
 async function sendWallet(ctx) {
@@ -238,26 +290,31 @@ bot.callbackQuery(/^p:(y|n):(\w+)$/, async (ctx) => {
   await ctx.reply(`${nameOf(ctx.from)}, how much on <b>${s === "y" ? "YES" : "NO"}</b>?`, { parse_mode: "HTML", reply_markup: kb });
 });
 
-// b:<side>:<amount>:<pda> -> place bet
+// Place a bet and announce it to the chat as its own message (so the group sees every bet).
+// Returns true if the bet went through.
+async function placeBet(ctx, pda, side, amt) {
+  const m = await pm.getMarket(pda);
+  if (!m || !m.open) { await ctx.reply("That market is closed."); return false; }
+  const kp = await ensurePlayer(ctx);
+  if (!kp) return false;
+  const bal = await pm.usdcBalance(kp.publicKey);
+  if (bal < amt) { await ctx.reply(`Not enough mUSDC (you have ${money(bal)}).`); return false; }
+  const sig = await pm.buy(kp, pda, side, amt);
+  const after = await pm.getMarket(pda);
+  await ctx.reply(
+    `🎯 <b>${nameOf(ctx.from)}</b> put <b>${amt} mUSDC on ${side.toUpperCase()}</b>\n“${esc(m.name)}”\n` +
+    `Odds now: YES ${pm.pct(after.priceYes)} · NO ${pm.pct(1 - after.priceYes)} — ${link(pm.txUrl(sig), "view on Solana")}`,
+    { parse_mode: "HTML", link_preview_options: { is_disabled: true } },
+  );
+  return true;
+}
+
+// b:<side>:<amount>:<pda> -> place bet (older amount-picker messages)
 bot.callbackQuery(/^b:(y|n):(\d+):(\w+)$/, async (ctx) => {
   const [, s, amt, pda] = ctx.match;
   const side = s === "y" ? "yes" : "no";
   await ctx.answerCallbackQuery({ text: `Placing ${amt} mUSDC on ${side.toUpperCase()}…` });
-  await withLock(ctx, async () => {
-    const m = await pm.getMarket(pda);
-    if (!m || !m.open) return ctx.reply("That market is closed.");
-    const kp = await ensurePlayer(ctx);
-    if (!kp) return;
-    const bal = await pm.usdcBalance(kp.publicKey);
-    if (bal < Number(amt)) return ctx.reply(`Not enough mUSDC (you have ${money(bal)}).`);
-    const sig = await pm.buy(kp, pda, side, Number(amt));
-    const after = await pm.getMarket(pda);
-    await ctx.reply(
-      `🎯 <b>${nameOf(ctx.from)}</b> put <b>${amt} mUSDC on ${side.toUpperCase()}</b>\n“${esc(m.name)}”\n` +
-      `Odds now: YES ${pm.pct(after.priceYes)} · NO ${pm.pct(1 - after.priceYes)} — ${link(pm.txUrl(sig), "view on Solana")}`,
-      { parse_mode: "HTML", link_preview_options: { is_disabled: true } },
-    );
-  });
+  await withLock(ctx, () => placeBet(ctx, pda, side, Number(amt)));
 });
 
 // c:<pda> -> claim one market
