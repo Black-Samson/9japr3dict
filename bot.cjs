@@ -158,7 +158,7 @@ bot.command("start", async (ctx) => {
 });
 bot.command("help", (ctx) => show(ctx, howText(ctx), menuButton()));
 
-button("mn", (ctx) => showMenu(ctx));
+button("mn", (ctx) => { pendingCreate.delete(ctx.from.id); return showMenu(ctx); });
 button("hw", (ctx) => show(ctx, howText(ctx), menuButton()));
 button("rs", async (ctx) => show(ctx, await resultsText(), menuButton()));
 
@@ -339,17 +339,48 @@ bot.callbackQuery(/^c:(\w+)$/, async (ctx) => {
 });
 
 // ---------- admin ----------
-bot.command("create", (ctx) => {
-  if (!isAdmin(ctx)) return ctx.reply("Admins only.");
-  const [hoursStr, ...rest] = (ctx.match || "").split("|");
+const CREATE_HELP = "Send: <code>hours | question</code>, e.g. <code>48 | Enyimba beat Rivers United Sunday?</code>";
+
+// Parse "hours | question", check the house can seed it, create the market and post it to the chat.
+async function createFromInput(ctx, input) {
+  const [hoursStr, ...rest] = (input || "").split("|");
   const hours = Number(hoursStr), question = rest.join("|").trim();
-  if (!hours || !question) return ctx.reply("Usage: /create 48 | Enyimba beat Rivers United Sunday?");
+  if (!hours || !question) return ctx.reply(CREATE_HELP, { parse_mode: "HTML" });
   return withLock(ctx, async () => {
+    const house = await pm.usdcBalance(admin.publicKey);
+    if (house < cfg.DEFAULT_LIQUIDITY) {
+      return ctx.reply(`The house needs ${cfg.DEFAULT_LIQUIDITY} mUSDC to open a market but has ${money(house)}. Top it up first (npm run setup).`);
+    }
     const r = await pm.createMarket(admin, { name: question, durationSecs: Math.round(hours * 3600) });
-    const kb = new InlineKeyboard().text("✅ YES 50%", cb("p", "y", r.marketPda)).text("❌ NO 50%", cb("p", "n", r.marketPda));
+    const kb = new InlineKeyboard()
+      .text("✅ YES 50%", cb("p", "y", r.marketPda)).success()
+      .text("❌ NO 50%", cb("p", "n", r.marketPda)).danger().row()
+      .text("📊 All markets", "mk:0").primary();
     await ctx.reply(`🆕 New market: <b>${esc(question)}</b>\nCloses in ${hours}h — ${link(pm.txUrl(r.signature), "tx")}`,
       { parse_mode: "HTML", reply_markup: kb, link_preview_options: { is_disabled: true } });
   });
+}
+
+bot.command("create", (ctx) => {
+  if (!isAdmin(ctx)) return ctx.reply("Admins only.");
+  return createFromInput(ctx, ctx.match);
+});
+
+// ➕ New market: the admin's next text reply in this chat becomes the market.
+// (In groups the bot only sees replies to its own messages, so the prompt asks for a reply.)
+const pendingCreate = new Map(); // telegram id -> chat id
+button("nm", async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.answerCallbackQuery({ text: "Admins only." });
+  pendingCreate.set(ctx.from.id, ctx.chat.id);
+  await show(ctx, `➕ <b>New market</b>\n\nReply to this message with: <code>hours | question</code>\n` +
+    `e.g. <code>48 | Enyimba beat Rivers United Sunday?</code>\n\nQuestion: 64 characters max. Shortest market: 0.1 hours (6 min). Tap 🏠 Menu to cancel.`,
+    menuButton());
+});
+
+bot.on("message:text", async (ctx, next) => {
+  if (pendingCreate.get(ctx.from.id) !== ctx.chat.id || ctx.message.text.startsWith("/")) return next();
+  pendingCreate.delete(ctx.from.id);
+  await createFromInput(ctx, ctx.message.text);
 });
 
 bot.command("resolve", async (ctx) => {
@@ -357,9 +388,34 @@ bot.command("resolve", async (ctx) => {
   const ended = (await pm.listHouseMarkets(admin.publicKey, { fresh: true })).filter((m) => !m.resolved && !m.open);
   if (!ended.length) return ctx.reply("No markets waiting to be settled (they must pass their end time first).");
   for (const m of ended) {
-    const kb = new InlineKeyboard().text("YES won", cb("r", "y", m.pda)).text("NO won", cb("r", "n", m.pda));
+    const kb = new InlineKeyboard().text("YES won", cb("r", "y", m.pda)).success().text("NO won", cb("r", "n", m.pda)).danger();
     await ctx.reply(`Settle: <b>${esc(m.name)}</b>`, { parse_mode: "HTML", reply_markup: kb });
   }
+});
+
+// ⚖️ Settle: one ended market at a time, with Prev/Next.
+button(/^st:(\d+)$/, async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.answerCallbackQuery({ text: "Admins only." });
+  const ended = (await pm.listHouseMarkets(admin.publicKey, { fresh: true })).filter((m) => !m.resolved && !m.open);
+  if (!ended.length) return show(ctx, "⚖️ No markets waiting to be settled. A market can be settled once its end time has passed.", menuButton());
+  const n = ended.length, i = Number(ctx.match[1]) % n, m = ended[i];
+  const kb = new InlineKeyboard()
+    .text("✅ YES won", cb("sc", "y", m.pda)).success()
+    .text("❌ NO won", cb("sc", "n", m.pda)).danger().row();
+  if (n > 1) kb.text("◀️ Prev", `st:${(i - 1 + n) % n}`).primary().text("Next ▶️", `st:${(i + 1) % n}`).primary().row();
+  await show(ctx, `⚖️ <b>Settle ${i + 1} of ${n}</b>\n\n<b>${esc(m.name)}</b>\nEnded. Final odds: YES ${pm.pct(m.priceYes)} · NO ${pm.pct(1 - m.priceYes)}\n\nWhich side won?`,
+    menuButton(kb));
+});
+
+// sc:<y|n>:<pda> -> confirm before settling (it can't be undone)
+button(/^sc:(y|n):(\w+)$/, async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.answerCallbackQuery({ text: "Admins only." });
+  const [, s, pda] = ctx.match;
+  const m = await pm.getMarket(pda);
+  const side = s === "y" ? "YES" : "NO";
+  const kb = new InlineKeyboard().text(`✔️ Yes, ${side} won`, cb("r", s, pda))[s === "y" ? "success" : "danger"]()
+    .text("◀️ Back", "st:0").primary();
+  await show(ctx, `⚖️ Settle <b>${esc(m.name)}</b> as <b>${side}</b>?\n\nThis can't be undone.`, kb);
 });
 
 bot.callbackQuery(/^r:(y|n):(\w+)$/, async (ctx) => {
@@ -368,8 +424,12 @@ bot.callbackQuery(/^r:(y|n):(\w+)$/, async (ctx) => {
   await ctx.answerCallbackQuery({ text: "Settling…" });
   await withLock(ctx, async () => {
     const m = await pm.getMarket(pda);
+    if (m.resolved) return show(ctx, `Already settled: “${esc(m.name)}” → <b>${m.winningSide === 1 ? "YES" : "NO"}</b>`, menuButton());
+    const side = s === "y" ? "YES" : "NO";
     const sig = await pm.resolve(admin, pda, s === "y" ? "yes" : "no");
-    await ctx.reply(`📣 <b>Settled:</b> “${esc(m.name)}” → <b>${s === "y" ? "YES" : "NO"}</b>\nWinners: send /claim to collect. ${link(pm.txUrl(sig), "tx")}`,
+    await show(ctx, `✅ Settled “${esc(m.name)}” → <b>${side}</b>`,
+      menuButton(new InlineKeyboard().text("⚖️ Settle more", "st:0").primary()));
+    await ctx.reply(`📣 <b>Settled:</b> “${esc(m.name)}” → <b>${side}</b>\nWinners: send /claim to collect. ${link(pm.txUrl(sig), "tx")}`,
       { parse_mode: "HTML", link_preview_options: { is_disabled: true } });
   });
 });
