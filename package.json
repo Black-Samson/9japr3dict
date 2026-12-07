@@ -7,6 +7,7 @@
     "setup": "node scripts/setup-admin.cjs",
     "test-cycle": "node scripts/test-cycle.cjs",
     "seed": "node scripts/seed-markets.cjs",
+    "start": "node bot.cjs",
     "bot": "node bot.cjs",
     "check": "node scripts/selfcheck.cjs"
   },
