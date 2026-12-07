@@ -36,6 +36,66 @@ function cb(...parts) {
   return s;
 }
 
+// ---------- menu UI ----------
+// Buttons edit the message they sit on (one tidy "app" message); commands send a new one.
+async function show(ctx, text, kb) {
+  const opts = { parse_mode: "HTML", reply_markup: kb, link_preview_options: { is_disabled: true } };
+  if (ctx.callbackQuery?.message) {
+    try { return await ctx.editMessageText(text, opts); }
+    catch (e) {
+      if (e instanceof GrammyError && /not modified/.test(e.description)) return; // Refresh with nothing new
+      if (!(e instanceof GrammyError)) throw e;
+      console.warn("Edit failed, sending a new message:", e.description);
+    }
+  }
+  return ctx.reply(text, opts);
+}
+
+// Register a menu button. Errors become a pop-up instead of a crash; the spinner is always cleared.
+function button(pattern, fn) {
+  bot.callbackQuery(pattern, async (ctx) => {
+    try { await fn(ctx); }
+    catch (e) {
+      console.error(e);
+      return ctx.answerCallbackQuery({ text: `⚠️ ${pm.friendlyError(e)}`.slice(0, 190), show_alert: true }).catch(() => {});
+    }
+    await ctx.answerCallbackQuery().catch(() => {}); // already answered is fine
+  });
+}
+
+const menuButton = (kb = new InlineKeyboard()) => kb.text("🏠 Menu", "mn").primary();
+
+function menuKeyboard(ctx) {
+  const kb = new InlineKeyboard()
+    .text("📊 Markets", "mk:0").text("💼 My Wallet", "wl").row()
+    .text("🏆 Claim", "cl").text("📜 Results", "rs").row()
+    .text("❓ How it works", "hw");
+  if (isAdmin(ctx)) kb.row().text("➕ New market", "nm").text("⚖️ Settle", "st:0");
+  return kb;
+}
+
+async function showMenu(ctx) {
+  const lines = [
+    "<b>9japr3dict</b> · Naija prediction markets on Solana",
+    "Bet YES or NO on football, the naira and crypto.",
+  ];
+  const u = ctx.chat?.type === "private" && wallets.getUser(ctx.from.id);
+  if (u) {
+    const usdc = await pm.usdcBalance(u.keypair.publicKey).catch(() => null);
+    if (usdc !== null) lines.push("", `💵 Your balance: <b>${money(usdc)} mUSDC</b>`);
+  }
+  lines.push("", "<i>Solana devnet demo: mock USDC, no real money.</i>");
+  await show(ctx, lines.join("\n"), menuKeyboard(ctx));
+}
+
+async function resultsText() {
+  const done = (await pm.listHouseMarkets(admin.publicKey)).filter((m) => m.resolved).slice(-10).reverse();
+  if (!done.length) return "No settled markets yet.";
+  return "<b>📜 Recent results</b>\n" + done.map((m) => `• ${esc(m.name)} → <b>${m.winningSide === 1 ? "YES" : "NO"}</b>`).join("\n");
+}
+
+const howText = (ctx) => HELP + (isAdmin(ctx) ? "\n\n" + ADMIN_HELP : "");
+
 // ---------- onboarding ----------
 const PLAY_MONEY_OUT_MSG = "Play money is temporarily out, the faucet refills soon. Your wallet is ready; try /start again later.";
 
@@ -76,6 +136,7 @@ async function withLock(ctx, fn) {
 const HELP = [
   "<b>9japr3dict</b> — bet YES/NO on Naija football, naira and crypto, right here in Telegram.",
   "",
+  "/start — main menu (buttons)",
   "/markets — open markets and live odds",
   "/me — your wallet, balance and bets",
   "/claim — collect winnings from settled markets",
@@ -94,10 +155,15 @@ const ADMIN_HELP = [
   "/fund &lt;telegram id&gt; | all — send play money (or reply to someone with /fund)",
 ].join("\n");
 
-bot.command(["start", "help"], async (ctx) => {
-  await ctx.reply(HELP + (isAdmin(ctx) ? "\n\n" + ADMIN_HELP : ""), { parse_mode: "HTML", link_preview_options: { is_disabled: true } });
-  if (ctx.chat.type === "private") await withLock(ctx, async () => { if (await ensurePlayer(ctx)) await sendWallet(ctx); });
+bot.command("start", async (ctx) => {
+  if (ctx.chat.type === "private") await withLock(ctx, () => ensurePlayer(ctx));
+  await showMenu(ctx);
 });
+bot.command("help", (ctx) => show(ctx, howText(ctx), menuButton()));
+
+button("mn", (ctx) => showMenu(ctx));
+button("hw", (ctx) => show(ctx, howText(ctx), menuButton()));
+button("rs", async (ctx) => show(ctx, await resultsText(), menuButton()));
 
 bot.command("whoami", (ctx) => ctx.reply(`Your Telegram ID: <code>${ctx.from.id}</code>`, { parse_mode: "HTML" }));
 
@@ -145,11 +211,7 @@ async function sendWallet(ctx) {
 }
 bot.command(["me", "wallet", "balance"], (ctx) => sendWallet(ctx));
 
-bot.command("results", async (ctx) => {
-  const done = (await pm.listHouseMarkets(admin.publicKey)).filter((m) => m.resolved).slice(-10).reverse();
-  if (!done.length) return ctx.reply("No settled markets yet.");
-  await ctx.reply(done.map((m) => `• ${esc(m.name)} → <b>${m.winningSide === 1 ? "YES" : "NO"}</b>`).join("\n"), { parse_mode: "HTML" });
-});
+bot.command("results", async (ctx) => show(ctx, await resultsText()));
 
 async function claimMarket(ctx, kp, m) {
   const sig = await pm.claim(kp, m.pda);
@@ -306,8 +368,9 @@ bot.catch((err) => {
   else console.error("Unhandled:", e);
 });
 
-(async () => {
+async function main() {
   await bot.api.setMyCommands([
+    { command: "start", description: "Main menu" },
     { command: "markets", description: "Open markets and live odds" },
     { command: "me", description: "Your wallet and bets" },
     { command: "claim", description: "Collect winnings" },
@@ -317,4 +380,7 @@ bot.catch((err) => {
   console.log(`9japr3dict running. House wallet ${admin.publicKey.toBase58()} on ${cfg.RPC_URL}`);
   if (!cfg.ADMIN_IDS.length) console.log("Tip: send /whoami to the bot, then put your ID in ADMIN_TELEGRAM_IDS in .env");
   bot.start();
-})();
+}
+
+if (require.main === module) main();
+module.exports = { bot }; // lets scripts drive the bot with fake updates (no Telegram needed)
