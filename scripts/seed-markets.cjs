@@ -12,7 +12,7 @@ const MIN_LEAD_SECS = 10 * 60;
 
 (async () => {
   const admin = loadOrCreateAdmin();
-  const seeds = JSON.parse(fs.readFileSync(path.join(cfg.DATA_DIR, "markets-seed.json"), "utf8"));
+  const seeds = JSON.parse(fs.readFileSync(cfg.SEED_FILE, "utf8"));
   const existing = new Set((await pm.listHouseMarkets(admin.publicKey, { fresh: true })).filter((m) => m.open).map((m) => m.name));
   const created = [];
   let failed = 0;
