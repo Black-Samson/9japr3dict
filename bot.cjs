@@ -1,0 +1,262 @@
+// 9japr3dict — Naija prediction markets inside Telegram, settled on Solana (PREDICT pm-AMM, devnet).
+const { Bot, InlineKeyboard, GrammyError, HttpError } = require("grammy");
+const cfg = require("./lib/config.cjs");
+const wallets = require("./lib/wallets.cjs");
+const pm = require("./lib/pm.cjs");
+
+if (!cfg.BOT_TOKEN) { console.error("Missing BOT_TOKEN in .env"); process.exit(1); }
+
+const bot = new Bot(cfg.BOT_TOKEN);
+const admin = wallets.loadOrCreateAdmin();
+const busy = new Set(); // one action per user at a time (stops double taps)
+
+// ---------- formatting ----------
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const nameOf = (from) => esc(from.first_name || from.username || "Someone");
+const isAdmin = (ctx) => cfg.ADMIN_IDS.includes(String(ctx.from?.id));
+const link = (url, text) => `<a href="${url}">${text}</a>`;
+const money = (n) => Number(n).toLocaleString("en-US", { maximumFractionDigits: 2 });
+
+function timeLeft(endTs) {
+  let s = endTs - Math.floor(Date.now() / 1000);
+  if (s <= 0) return "ended";
+  const d = Math.floor(s / 86400); s %= 86400;
+  const h = Math.floor(s / 3600); const m = Math.floor((s % 3600) / 60);
+  return d ? `${d}d ${h}h left` : h ? `${h}h ${m}m left` : `${m}m left`;
+}
+
+function marketLine(m, i) {
+  return `<b>${i + 1}. ${esc(m.name)}</b>\n   YES ${pm.pct(m.priceYes)} · NO ${pm.pct(1 - m.priceYes)} · ${timeLeft(m.endTs)}`;
+}
+
+const MAX_CALLBACK = 64;
+function cb(...parts) {
+  const s = parts.join(":");
+  if (Buffer.byteLength(s) > MAX_CALLBACK) throw new Error("callback too long");
+  return s;
+}
+
+// ---------- onboarding ----------
+// Creates a custodial devnet wallet for this Telegram user and funds it on first use.
+async function ensurePlayer(ctx) {
+  const { keypair, record } = wallets.getOrCreateUser(ctx.from.id, ctx.from.first_name || ctx.from.username);
+  if (!record.funded) {
+    await ctx.reply(`👋 Setting up a wallet for ${nameOf(ctx.from)} (devnet play money)…`, { parse_mode: "HTML" });
+    await pm.fundUser(admin, keypair.publicKey);
+    wallets.markFunded(ctx.from.id);
+  }
+  return keypair;
+}
+
+async function withLock(ctx, fn) {
+  const id = String(ctx.from.id);
+  if (busy.has(id)) {
+    if (ctx.callbackQuery) await ctx.answerCallbackQuery({ text: "Still working on your last action…" });
+    return;
+  }
+  busy.add(id);
+  try { await fn(); }
+  catch (e) {
+    console.error(e);
+    await ctx.reply(`⚠️ ${esc(pm.friendlyError(e))}`, { parse_mode: "HTML" });
+  } finally { busy.delete(id); }
+}
+
+// ---------- commands ----------
+const HELP = [
+  "<b>9japr3dict</b> — bet YES/NO on Naija football, naira and crypto, right here in Telegram.",
+  "",
+  "/markets — open markets and live odds",
+  "/me — your wallet, balance and bets",
+  "/claim — collect winnings from settled markets",
+  "/results — recently settled markets",
+  "/whoami — your Telegram ID",
+  "",
+  "Prices are probabilities: YES at 62% pays 1 mUSDC per share if YES wins, so you'd get ~1.6x your stake.",
+  "⚠️ Solana <b>devnet</b> demo — mock USDC, no real money.",
+].join("\n");
+
+const ADMIN_HELP = [
+  "<b>Admin</b>",
+  "/create &lt;hours&gt; | &lt;question&gt; — e.g. <code>/create 48 | Enyimba beat Rivers United Sunday?</code>",
+  "/resolve — settle ended markets",
+  "/house — house wallet balance",
+].join("\n");
+
+bot.command(["start", "help"], async (ctx) => {
+  await ctx.reply(HELP + (isAdmin(ctx) ? "\n\n" + ADMIN_HELP : ""), { parse_mode: "HTML", link_preview_options: { is_disabled: true } });
+  if (ctx.chat.type === "private") await withLock(ctx, async () => { await ensurePlayer(ctx); await sendWallet(ctx); });
+});
+
+bot.command("whoami", (ctx) => ctx.reply(`Your Telegram ID: <code>${ctx.from.id}</code>`, { parse_mode: "HTML" }));
+
+bot.command("markets", async (ctx) => {
+  const open = (await pm.listHouseMarkets(admin.publicKey)).filter((m) => m.open);
+  if (!open.length) return ctx.reply("No open markets right now. Check back soon!");
+  for (const [i, m] of open.entries()) {
+    const kb = new InlineKeyboard()
+      .text(`✅ YES ${pm.pct(m.priceYes)}`, cb("p", "y", m.pda))
+      .text(`❌ NO ${pm.pct(1 - m.priceYes)}`, cb("p", "n", m.pda));
+    await ctx.reply(marketLine(m, i), { parse_mode: "HTML", reply_markup: kb });
+  }
+});
+
+async function sendWallet(ctx) {
+  const u = wallets.getUser(ctx.from.id);
+  if (!u) return ctx.reply("You don't have a wallet yet — send /start to me in a private chat, or tap a bet button.");
+  const owner = u.keypair.publicKey;
+  const [usdc, sol, markets] = await Promise.all([
+    pm.usdcBalance(owner), pm.solBalance(owner), pm.listHouseMarkets(admin.publicKey),
+  ]);
+  const pos = await pm.positions(owner, markets);
+  const lines = [
+    `<b>${nameOf(ctx.from)}'s wallet</b>`,
+    `${link(`https://solscan.io/account/${owner.toBase58()}?cluster=devnet`, owner.toBase58().slice(0, 4) + "…" + owner.toBase58().slice(-4))}`,
+    `💵 ${money(usdc)} mUSDC · ⛽ ${sol.toFixed(3)} SOL`,
+  ];
+  const kb = new InlineKeyboard();
+  if (pos.length) {
+    lines.push("", "<b>Your bets</b>");
+    for (const p of pos) {
+      const m = p.market;
+      let status;
+      if (m.resolved) {
+        const won = m.winningSide === 1 ? p.yes : p.no;
+        status = won > 0 ? `🏆 won — ${money(won)} mUSDC to claim` : "settled — no win";
+        if (won > 0) kb.text(`Claim ${money(won)}: ${m.name.slice(0, 20)}`, cb("c", m.pda)).row();
+      } else {
+        status = `YES ${pm.pct(m.priceYes)} now · ${timeLeft(m.endTs)}`;
+      }
+      lines.push(`• ${esc(m.name)}\n  YES ${money(p.yes)} · NO ${money(p.no)} shares — ${status}`);
+    }
+  } else lines.push("", "No bets yet. Try /markets");
+  await ctx.reply(lines.join("\n"), { parse_mode: "HTML", reply_markup: kb, link_preview_options: { is_disabled: true } });
+}
+bot.command(["me", "wallet", "balance"], (ctx) => sendWallet(ctx));
+
+bot.command("results", async (ctx) => {
+  const done = (await pm.listHouseMarkets(admin.publicKey)).filter((m) => m.resolved).slice(-10).reverse();
+  if (!done.length) return ctx.reply("No settled markets yet.");
+  await ctx.reply(done.map((m) => `• ${esc(m.name)} → <b>${m.winningSide === 1 ? "YES" : "NO"}</b>`).join("\n"), { parse_mode: "HTML" });
+});
+
+async function claimMarket(ctx, kp, m) {
+  const sig = await pm.claim(kp, m.pda);
+  return `🏆 ${nameOf(ctx.from)} claimed winnings on “${esc(m.name)}” — ${link(pm.txUrl(sig), "tx")}`;
+}
+
+bot.command("claim", (ctx) => withLock(ctx, async () => {
+  const u = wallets.getUser(ctx.from.id);
+  if (!u) return ctx.reply("No wallet yet — send /start first.");
+  const markets = (await pm.listHouseMarkets(admin.publicKey, { fresh: true })).filter((m) => m.resolved);
+  const pos = await pm.positions(u.keypair.publicKey, markets);
+  const wins = pos.filter((p) => (p.market.winningSide === 1 ? p.yes : p.no) > 0);
+  if (!wins.length) return ctx.reply("Nothing to claim right now.");
+  for (const p of wins) await ctx.reply(await claimMarket(ctx, u.keypair, p.market), { parse_mode: "HTML", link_preview_options: { is_disabled: true } });
+}));
+
+// ---------- bet flow (buttons) ----------
+// p:<side>:<pda>  -> choose amount
+bot.callbackQuery(/^p:(y|n):(\w+)$/, async (ctx) => {
+  const [, s, pda] = ctx.match;
+  const kb = new InlineKeyboard();
+  cfg.BET_SIZES.forEach((a) => kb.text(`${a} mUSDC`, cb("b", s, a, pda)));
+  await ctx.answerCallbackQuery();
+  await ctx.reply(`${nameOf(ctx.from)}, how much on <b>${s === "y" ? "YES" : "NO"}</b>?`, { parse_mode: "HTML", reply_markup: kb });
+});
+
+// b:<side>:<amount>:<pda> -> place bet
+bot.callbackQuery(/^b:(y|n):(\d+):(\w+)$/, async (ctx) => {
+  const [, s, amt, pda] = ctx.match;
+  const side = s === "y" ? "yes" : "no";
+  await ctx.answerCallbackQuery({ text: `Placing ${amt} mUSDC on ${side.toUpperCase()}…` });
+  await withLock(ctx, async () => {
+    const m = await pm.getMarket(pda);
+    if (!m || !m.open) return ctx.reply("That market is closed.");
+    const kp = await ensurePlayer(ctx);
+    const bal = await pm.usdcBalance(kp.publicKey);
+    if (bal < Number(amt)) return ctx.reply(`Not enough mUSDC (you have ${money(bal)}).`);
+    const sig = await pm.buy(kp, pda, side, Number(amt));
+    const after = await pm.getMarket(pda);
+    await ctx.reply(
+      `🎯 <b>${nameOf(ctx.from)}</b> put <b>${amt} mUSDC on ${side.toUpperCase()}</b>\n“${esc(m.name)}”\n` +
+      `Odds now: YES ${pm.pct(after.priceYes)} · NO ${pm.pct(1 - after.priceYes)} — ${link(pm.txUrl(sig), "view on Solana")}`,
+      { parse_mode: "HTML", link_preview_options: { is_disabled: true } },
+    );
+  });
+});
+
+// c:<pda> -> claim one market
+bot.callbackQuery(/^c:(\w+)$/, async (ctx) => {
+  await ctx.answerCallbackQuery({ text: "Claiming…" });
+  await withLock(ctx, async () => {
+    const u = wallets.getUser(ctx.from.id);
+    const m = await pm.getMarket(ctx.match[1]);
+    if (!u || !m) return ctx.reply("Nothing to claim.");
+    await ctx.reply(await claimMarket(ctx, u.keypair, m), { parse_mode: "HTML", link_preview_options: { is_disabled: true } });
+  });
+});
+
+// ---------- admin ----------
+bot.command("create", (ctx) => {
+  if (!isAdmin(ctx)) return ctx.reply("Admins only.");
+  const [hoursStr, ...rest] = (ctx.match || "").split("|");
+  const hours = Number(hoursStr), question = rest.join("|").trim();
+  if (!hours || !question) return ctx.reply("Usage: /create 48 | Enyimba beat Rivers United Sunday?");
+  return withLock(ctx, async () => {
+    const r = await pm.createMarket(admin, { name: question, durationSecs: Math.round(hours * 3600) });
+    const kb = new InlineKeyboard().text("✅ YES 50%", cb("p", "y", r.marketPda)).text("❌ NO 50%", cb("p", "n", r.marketPda));
+    await ctx.reply(`🆕 New market: <b>${esc(question)}</b>\nCloses in ${hours}h — ${link(pm.txUrl(r.signature), "tx")}`,
+      { parse_mode: "HTML", reply_markup: kb, link_preview_options: { is_disabled: true } });
+  });
+});
+
+bot.command("resolve", async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.reply("Admins only.");
+  const ended = (await pm.listHouseMarkets(admin.publicKey, { fresh: true })).filter((m) => !m.resolved && !m.open);
+  if (!ended.length) return ctx.reply("No markets waiting to be settled (they must pass their end time first).");
+  for (const m of ended) {
+    const kb = new InlineKeyboard().text("YES won", cb("r", "y", m.pda)).text("NO won", cb("r", "n", m.pda));
+    await ctx.reply(`Settle: <b>${esc(m.name)}</b>`, { parse_mode: "HTML", reply_markup: kb });
+  }
+});
+
+bot.callbackQuery(/^r:(y|n):(\w+)$/, async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.answerCallbackQuery({ text: "Admins only." });
+  const [, s, pda] = ctx.match;
+  await ctx.answerCallbackQuery({ text: "Settling…" });
+  await withLock(ctx, async () => {
+    const m = await pm.getMarket(pda);
+    const sig = await pm.resolve(admin, pda, s === "y" ? "yes" : "no");
+    await ctx.reply(`📣 <b>Settled:</b> “${esc(m.name)}” → <b>${s === "y" ? "YES" : "NO"}</b>\nWinners: send /claim to collect. ${link(pm.txUrl(sig), "tx")}`,
+      { parse_mode: "HTML", link_preview_options: { is_disabled: true } });
+  });
+});
+
+bot.command("house", async (ctx) => {
+  if (!isAdmin(ctx)) return ctx.reply("Admins only.");
+  const [usdc, sol] = await Promise.all([pm.usdcBalance(admin.publicKey), pm.solBalance(admin.publicKey)]);
+  const players = Object.keys(wallets.readUsers()).length;
+  await ctx.reply(`House: <code>${admin.publicKey.toBase58()}</code>\n💵 ${money(usdc)} mUSDC · ⛽ ${sol.toFixed(3)} SOL · 👥 ${players} players`, { parse_mode: "HTML" });
+});
+
+// ---------- run ----------
+bot.catch((err) => {
+  const e = err.error;
+  if (e instanceof GrammyError) console.error("Telegram error:", e.description);
+  else if (e instanceof HttpError) console.error("Network error talking to Telegram:", e);
+  else console.error("Unhandled:", e);
+});
+
+(async () => {
+  await bot.api.setMyCommands([
+    { command: "markets", description: "Open markets and live odds" },
+    { command: "me", description: "Your wallet and bets" },
+    { command: "claim", description: "Collect winnings" },
+    { command: "results", description: "Settled markets" },
+    { command: "help", description: "How it works" },
+  ]).catch((e) => console.error("Could not set the command menu (will still run):", e.message));
+  console.log(`9japr3dict running. House wallet ${admin.publicKey.toBase58()} on ${cfg.RPC_URL}`);
+  if (!cfg.ADMIN_IDS.length) console.log("Tip: send /whoami to the bot, then put your ID in ADMIN_TELEGRAM_IDS in .env");
+  bot.start();
+})();
