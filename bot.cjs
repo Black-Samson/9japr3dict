@@ -91,6 +91,7 @@ const ADMIN_HELP = [
   "/create &lt;hours&gt; | &lt;question&gt; — e.g. <code>/create 48 | Enyimba beat Rivers United Sunday?</code>",
   "/resolve — settle ended markets",
   "/house — house wallet balance",
+  "/fund &lt;telegram id&gt; | all — send play money (or reply to someone with /fund)",
 ].join("\n");
 
 bot.command(["start", "help"], async (ctx) => {
@@ -241,6 +242,52 @@ bot.callbackQuery(/^r:(y|n):(\w+)$/, async (ctx) => {
     const sig = await pm.resolve(admin, pda, s === "y" ? "yes" : "no");
     await ctx.reply(`📣 <b>Settled:</b> “${esc(m.name)}” → <b>${s === "y" ? "YES" : "NO"}</b>\nWinners: send /claim to collect. ${link(pm.txUrl(sig), "tx")}`,
       { parse_mode: "HTML", link_preview_options: { is_disabled: true } });
+  });
+});
+
+// Fund one player by Telegram ID. Returns "funded", "had-enough" or "no-wallet"; throws PLAY_MONEY_OUT.
+async function fundPlayer(id) {
+  const u = wallets.getUser(id);
+  if (!u) return "no-wallet";
+  const steps = await pm.fundUser(admin, u.keypair.publicKey);
+  wallets.markFunded(id);
+  const paid = steps.some((s) => s.step === "faucet" || s.step === "house-usdc");
+  if (paid) await bot.api.sendMessage(id, "💵 Your play money has arrived! Send /markets to start betting.").catch(() => {});
+  return paid ? "funded" : "had-enough";
+}
+
+// /fund <telegram id> | reply to someone's message with /fund | /fund all
+bot.command("fund", (ctx) => {
+  if (!isAdmin(ctx)) return ctx.reply("Admins only.");
+  const arg = (ctx.match || "").trim();
+  const replyId = ctx.message?.reply_to_message?.from?.id;
+  if (!arg && !replyId) return ctx.reply("Usage: /fund <telegram id>, /fund all, or reply to someone's message with /fund");
+  const OUT = "⚠️ The house is out of mUSDC. Top it up (npm run setup claims the faucet), then try again.";
+  return withLock(ctx, async () => {
+    if (arg.toLowerCase() === "all") {
+      const ids = Object.keys(wallets.readUsers());
+      const n = { funded: 0, "had-enough": 0, failed: 0 };
+      let stopped = false;
+      for (const id of ids) {
+        try { n[await fundPlayer(id)]++; }
+        catch (e) {
+          if (e.code === "PLAY_MONEY_OUT") { stopped = true; break; }
+          console.error(`fund ${id}:`, e.message); n.failed++;
+        }
+      }
+      return ctx.reply(
+        `Funded ${n.funded} · already had ≥${pm.MIN_USER_USDC} mUSDC ${n["had-enough"]}` +
+        (n.failed ? ` · failed ${n.failed} (see console)` : "") + (stopped ? `\n${OUT}` : ""));
+    }
+    const id = arg || String(replyId);
+    try {
+      const r = await fundPlayer(id);
+      if (r === "no-wallet") return ctx.reply("That user has no wallet yet. They need to send /start or tap a bet first.");
+      return ctx.reply(r === "funded" ? "✅ Play money sent." : `They already have ≥${pm.MIN_USER_USDC} mUSDC; nothing sent.`);
+    } catch (e) {
+      if (e.code === "PLAY_MONEY_OUT") return ctx.reply(OUT);
+      throw e;
+    }
   });
 });
 
