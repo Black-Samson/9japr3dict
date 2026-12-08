@@ -1,0 +1,69 @@
+1
+00:00:00,500 --> 00:00:02,942
+Man City go beat Chelsea!
+
+2
+00:00:02,952 --> 00:00:05,705
+Abeg, Chelsea go draw am.
+
+3
+00:00:05,715 --> 00:00:08,771
+Your group chat already has opinions.
+
+4
+00:00:08,781 --> 00:00:10,939
+Now it has odds.
+
+5
+00:00:11,439 --> 00:00:15,610
+Prediction markets inside Telegram, settled on Solana.
+
+6
+00:00:16,510 --> 00:00:19,597
+This is the real bot, on devnet.
+
+7
+00:00:19,607 --> 00:00:23,702
+I pick the naira market, tap NO,
+then five.
+
+8
+00:00:23,712 --> 00:00:28,646
+The bet lands on chain, and the
+odds move from fifty to forty-six.
+
+9
+00:00:29,910 --> 00:00:32,615
+This SOL market has ended.
+
+10
+00:00:32,625 --> 00:00:37,046
+I settle it: YES won, and the result
+goes to the group.
+
+11
+00:00:42,410 --> 00:00:46,484
+And on a phone: ten mUSDC on Man
+City.
+
+12
+00:00:46,494 --> 00:00:51,849
+Then, My predictions shows every
+bet, with its status and a Solscan link.
+
+13
+00:00:54,910 --> 00:00:59,548
+And Solana's tiny fees and fast confirmations let the group watch the odds
+
+14
+00:00:59,558 --> 00:01:00,186
+move live.
+
+15
+00:01:01,234 --> 00:01:03,170
+9japr3dict.
+
+16
+00:01:03,180 --> 00:01:05,602
+Try it on Telegram today.
+
