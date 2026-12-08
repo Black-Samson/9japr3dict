@@ -3,6 +3,7 @@ const { Bot, InlineKeyboard, GrammyError, HttpError } = require("grammy");
 const cfg = require("./lib/config.cjs");
 const wallets = require("./lib/wallets.cjs");
 const pm = require("./lib/pm.cjs");
+const history = require("./lib/history.cjs");
 
 if (!cfg.BOT_TOKEN) { console.error("Missing BOT_TOKEN in .env"); process.exit(1); }
 
@@ -269,6 +270,8 @@ bot.command("results", async (ctx) => show(ctx, await resultsText()));
 
 async function claimMarket(ctx, kp, m) {
   const sig = await pm.claim(kp, m.pda);
+  history.record({ type: "claim", telegramId: ctx.from.id, name: ctx.from.first_name || ctx.from.username,
+    market: m.name, pda: m.pda, side: m.winningSide === 1 ? "yes" : "no", sig });
   return `🏆 ${nameOf(ctx.from)} claimed winnings on “${esc(m.name)}” — ${link(pm.txUrl(sig), "tx")}`;
 }
 
@@ -310,6 +313,8 @@ async function placeBet(ctx, pda, side, amt) {
   const bal = await pm.usdcBalance(kp.publicKey);
   if (bal < amt) { await ctx.reply(`Not enough mUSDC (you have ${money(bal)}).`); return false; }
   const sig = await pm.buy(kp, pda, side, amt);
+  history.record({ type: "bet", telegramId: ctx.from.id, name: ctx.from.first_name || ctx.from.username,
+    market: m.name, pda, side, amount: amt, sig });
   const after = await pm.getMarket(pda);
   await ctx.reply(
     `🎯 <b>${nameOf(ctx.from)}</b> put <b>${amt} mUSDC on ${side.toUpperCase()}</b>\n“${esc(m.name)}”\n` +
@@ -427,6 +432,8 @@ bot.callbackQuery(/^r:(y|n):(\w+)$/, async (ctx) => {
     if (m.resolved) return show(ctx, `Already settled: “${esc(m.name)}” → <b>${m.winningSide === 1 ? "YES" : "NO"}</b>`, menuButton());
     const side = s === "y" ? "YES" : "NO";
     const sig = await pm.resolve(admin, pda, s === "y" ? "yes" : "no");
+    history.record({ type: "settle", telegramId: ctx.from.id, name: ctx.from.first_name || ctx.from.username,
+      market: m.name, pda, side: s === "y" ? "yes" : "no", sig });
     await show(ctx, `✅ Settled “${esc(m.name)}” → <b>${side}</b>`,
       menuButton(new InlineKeyboard().text("⚖️ Settle more", "st:0").primary()));
     await ctx.reply(`📣 <b>Settled:</b> “${esc(m.name)}” → <b>${side}</b>\nWinners: send /claim to collect. ${link(pm.txUrl(sig), "tx")}`,
