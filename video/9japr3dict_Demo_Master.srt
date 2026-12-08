@@ -1,0 +1,179 @@
+1
+00:00:00,455 --> 00:00:02,674
+Man City go beat Chelsea!
+
+2
+00:00:02,684 --> 00:00:05,185
+Abeg, Chelsea go draw am.
+
+3
+00:00:05,195 --> 00:00:07,973
+Your group chat already has opinions.
+
+4
+00:00:07,983 --> 00:00:09,945
+Now it has odds.
+
+5
+00:00:11,371 --> 00:00:14,056
+Nigeria talks football every weekend.
+
+6
+00:00:14,066 --> 00:00:18,386
+But global prediction markets don't list
+the NPFL or the naira.
+
+7
+00:00:18,396 --> 00:00:23,042
+Local sportsbooks set their own odds, hold
+your money, and you can't check how
+
+8
+00:00:23,052 --> 00:00:24,066
+results get paid.
+
+9
+00:00:25,495 --> 00:00:27,714
+So I built 9japr3dict.
+
+10
+00:00:27,724 --> 00:00:31,515
+Prediction markets inside Telegram,
+settled on Solana.
+
+11
+00:00:32,942 --> 00:00:34,862
+Here's how it works.
+
+12
+00:00:34,872 --> 00:00:37,278
+A market is posted in the group.
+
+13
+00:00:37,288 --> 00:00:40,341
+Tap YES or NO, and pick an amount.
+
+14
+00:00:40,351 --> 00:00:45,436
+Your bet is a real swap on the PREDICT
+pm-AMM, so the odds move for everyone.
+
+15
+00:00:45,446 --> 00:00:48,845
+After the match, it's settled, and winners
+claim.
+
+16
+00:00:48,855 --> 00:00:51,895
+Your first tap sets up a wallet with play
+money.
+
+17
+00:00:51,905 --> 00:00:54,382
+No seed phrase, no app.
+
+18
+00:00:55,815 --> 00:00:58,620
+This is the real bot, on devnet.
+
+19
+00:00:58,630 --> 00:01:02,352
+I pick the naira market, tap NO, then
+five.
+
+20
+00:01:02,362 --> 00:01:06,847
+The bet lands on chain, and the odds move
+from fifty to forty-six.
+
+21
+00:01:07,985 --> 00:01:11,078
+Same on Doma United versus Kwara United.
+
+22
+00:01:11,088 --> 00:01:15,275
+Every bet is posted to the chat, with a
+link to view it on Solana.
+
+23
+00:01:16,425 --> 00:01:18,884
+This SOL market has ended.
+
+24
+00:01:18,894 --> 00:01:22,913
+I settle it: YES won, and the result goes
+to the group.
+
+25
+00:01:27,789 --> 00:01:31,492
+And on a phone: ten mUSDC on Man City.
+
+26
+00:01:31,502 --> 00:01:36,370
+Then, My predictions shows every bet, with
+its status and a Solscan link.
+
+27
+00:01:39,607 --> 00:01:41,635
+Why the pm-AMM?
+
+28
+00:01:41,645 --> 00:01:45,845
+Order books need market makers that small
+local markets never get.
+
+29
+00:01:45,855 --> 00:01:49,135
+LMSR makes the house subsidise every
+market.
+
+30
+00:01:49,145 --> 00:01:54,153
+The pm-AMM gives liquidity at every price
+from a small seed, and it shrinks toward
+
+31
+00:01:54,163 --> 00:01:57,090
+expiry, so small, short markets are safe
+to run.
+
+32
+00:01:57,100 --> 00:02:01,315
+And Solana's tiny fees and fast
+confirmations let the group watch the odds
+
+33
+00:02:01,325 --> 00:02:01,896
+move live.
+
+34
+00:02:03,309 --> 00:02:06,773
+To be clear: this is a devnet demo with
+play money.
+
+35
+00:02:06,783 --> 00:02:11,091
+Wallets are custodial, and an admin
+settles markets, for now.
+
+36
+00:02:11,101 --> 00:02:14,295
+And real money in Nigeria needs a licence
+first.
+
+37
+00:02:15,891 --> 00:02:18,625
+Your group chat already has opinions.
+
+38
+00:02:18,635 --> 00:02:20,586
+Now it has odds.
+
+39
+00:02:20,596 --> 00:02:22,355
+9japr3dict.
+
+40
+00:02:22,365 --> 00:02:24,567
+Try it on Telegram today.
+
