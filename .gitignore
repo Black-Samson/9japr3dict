@@ -3,3 +3,6 @@ node_modules/
 data/*.json
 !data/markets-seed.json
 *.log
+video/captures/
+video/build/
+video/audio/narration_mix.wav
