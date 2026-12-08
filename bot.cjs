@@ -169,6 +169,7 @@ const ADMIN_HELP = [
   "/create &lt;hours&gt; | &lt;question&gt; — e.g. <code>/create 48 | Enyimba beat Rivers United Sunday?</code>",
   "/resolve — settle ended markets",
   "/house — house wallet balance",
+  "/stats — players, bets and volume",
   "/fund &lt;telegram id&gt; | all — send play money (or reply to someone with /fund)",
 ].join("\n");
 
@@ -506,6 +507,19 @@ bot.command("fund", (ctx) => {
       throw e;
     }
   });
+});
+
+bot.command("stats", (ctx) => {
+  if (!isAdmin(ctx)) return ctx.reply("Admins only.");
+  const st = history.stats();
+  return ctx.reply([
+    "📈 <b>9japr3dict stats</b>",
+    `Players (wallets): <b>${Object.keys(wallets.readUsers()).length}</b>`,
+    `Players who bet: <b>${st.bettors}</b>`,
+    `Total bets: <b>${st.bets}</b>`,
+    `Volume: <b>${money(st.volume)} mUSDC</b>`,
+    "<i>Bets and volume count from when history logging started.</i>",
+  ].join("\n"), { parse_mode: "HTML" });
 });
 
 bot.command("house", async (ctx) => {
