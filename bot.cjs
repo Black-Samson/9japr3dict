@@ -67,7 +67,7 @@ function menuKeyboard(ctx) {
   const kb = new InlineKeyboard()
     .text("📊 Markets", "mk:0").text("💼 My Wallet", "wl").row()
     .text("🏆 Claim", "cl").text("📜 Results", "rs").row()
-    .text("❓ How it works", "hw");
+    .text("📜 My predictions", "hi").text("❓ How it works", "hw");
   if (isAdmin(ctx)) kb.row().text("➕ New market", "nm").text("⚖️ Settle", "st:0");
   return kb;
 }
@@ -90,6 +90,24 @@ async function resultsText() {
   const done = (await pm.listHouseMarkets(admin.publicKey)).filter((m) => m.resolved).slice(-10).reverse();
   if (!done.length) return "No settled markets yet.";
   return "<b>📜 Recent results</b>\n" + done.map((m) => `• ${esc(m.name)} → <b>${m.winningSide === 1 ? "YES" : "NO"}</b>`).join("\n");
+}
+
+const STATUS_LABEL = { open: "⏳ open", won: "✅ won", lost: "❌ lost", claimed: "🏆 claimed", unknown: "❔" };
+const watTime = (iso) => new Date(iso).toLocaleString("en-GB",
+  { timeZone: "Africa/Lagos", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + " WAT";
+
+// The user's last 10 bets, newest first, with status from the live market state.
+async function historyText(ctx) {
+  const { bets, claimed } = history.userBets(ctx.from.id, 10);
+  if (!bets.length) return "📜 No predictions yet. Tap 📊 Markets to place your first bet.";
+  const markets = await pm.listHouseMarkets(admin.publicKey).catch(() => null);
+  const byPda = new Map((markets || []).map((m) => [m.pda, m]));
+  const rows = bets.map((b) => {
+    const status = markets ? history.betStatus(b, byPda.get(b.pda), claimed) : "unknown";
+    return `• <b>${esc(b.market || "Market")}</b>\n  ${b.side === "yes" ? "YES" : "NO"} · ${money(b.amount)} mUSDC · ` +
+      `${watTime(b.time)} · ${STATUS_LABEL[status]} · ${link(pm.txUrl(b.sig), "Solscan")}`;
+  });
+  return `📜 <b>${nameOf(ctx.from)}'s last ${bets.length} prediction${bets.length > 1 ? "s" : ""}</b>\n\n` + rows.join("\n\n");
 }
 
 const howText = (ctx) => HELP + (isAdmin(ctx) ? "\n\n" + ADMIN_HELP : "");
@@ -139,6 +157,7 @@ const HELP = [
   "/me — your wallet, balance and bets",
   "/claim — collect winnings from settled markets",
   "/results — recently settled markets",
+  "/history — your last 10 predictions",
   "/whoami — your Telegram ID",
   "",
   "Prices are probabilities: YES at 62% pays 1 mUSDC per share if YES wins, so you'd get ~1.6x your stake.",
@@ -267,6 +286,8 @@ bot.command(["me", "wallet", "balance"], async (ctx) => { const v = await wallet
 button("wl", async (ctx) => { const v = await walletView(ctx); await show(ctx, v.text, menuButton(v.kb)); });
 
 bot.command("results", async (ctx) => show(ctx, await resultsText()));
+bot.command("history", async (ctx) => show(ctx, await historyText(ctx)));
+button("hi", async (ctx) => show(ctx, await historyText(ctx), menuButton()));
 
 async function claimMarket(ctx, kp, m) {
   const sig = await pm.claim(kp, m.pda);
@@ -509,6 +530,7 @@ async function main() {
     { command: "me", description: "Your wallet and bets" },
     { command: "claim", description: "Collect winnings" },
     { command: "results", description: "Settled markets" },
+    { command: "history", description: "My predictions" },
     { command: "help", description: "How it works" },
   ]).catch((e) => console.error("Could not set the command menu (will still run):", e.message));
   console.log(`9japr3dict running. House wallet ${admin.publicKey.toBase58()} on ${cfg.RPC_HOST}`);
